@@ -20,6 +20,9 @@ MAX_ATTEMPTS = 4
 # Wait 10, 20, and 40 seconds between retries.
 INITIAL_RETRY_DELAY = 10
 
+# Number of previous articles sent to Gemini.
+MAX_PREVIOUS_ARTICLES = 60
+
 
 class Command(BaseCommand):
     help = "Generate an AI-written blog article and save it for review."
@@ -55,21 +58,19 @@ class Command(BaseCommand):
             "gateway timeout",
         )
 
-        # Check common HTTP/API status attributes.
         status_values = [
             getattr(exc, "code", None),
             getattr(exc, "status_code", None),
         ]
 
-        response = getattr(exc, "response", None)
-        if response is not None:
-            status_values.append(getattr(response, "status_code", None))
+        response_obj = getattr(exc, "response", None)
+        if response_obj is not None:
+            status_values.append(getattr(response_obj, "status_code", None))
 
         for status in status_values:
             if status is not None and str(status).lower() in retryable_codes:
                 return True
 
-        # Check the error message.
         if any(code in error_message for code in retryable_codes):
             return True
 
@@ -85,7 +86,6 @@ class Command(BaseCommand):
                 self.stdout.write(
                     f"Generating article... (Attempt {attempt}/{MAX_ATTEMPTS})"
                 )
-
                 return client.models.generate_content(
                     model=MODEL_NAME,
                     contents=prompt,
@@ -95,29 +95,137 @@ class Command(BaseCommand):
                         max_output_tokens=8192,
                     ),
                 )
-
             except Exception as exc:
-                # Do not retry permanent errors such as invalid API keys.
                 if not self.is_retryable_error(exc):
-                    raise CommandError(f"Gemini API request failed: {exc}")
+                    raise CommandError(f"Gemini API request failed: {exc}") from exc
 
-                # Stop after the final attempt.
                 if attempt == MAX_ATTEMPTS:
                     raise CommandError(
-                        f"Gemini API request failed after "
-                        f"{MAX_ATTEMPTS} attempts: {exc}"
-                    )
+                        f"Gemini API request failed after {MAX_ATTEMPTS} attempts: {exc}"
+                    ) from exc
 
                 wait_time = INITIAL_RETRY_DELAY * (2 ** (attempt - 1))
                 self.stdout.write(
                     self.style.WARNING(
-                        f"Gemini is temporarily unavailable. "
-                        f"Retrying in {wait_time} seconds..."
+                        f"Gemini is temporarily unavailable. Retrying in {wait_time} seconds..."
                     )
                 )
                 time.sleep(wait_time)
 
         raise CommandError("Gemini article generation failed.")
+
+    def get_existing_articles_context(self):
+        """
+        Collect previous articles to help Gemini avoid repeated topics.
+
+        Includes published articles, drafts, rejected articles,
+        approved articles, and scheduled articles.
+        """
+        existing_articles = list(
+            BlogPost.objects.order_by("-created_at").values(
+                "title",
+                "excerpt",
+                "keywords",
+            )[:MAX_PREVIOUS_ARTICLES]
+        )
+
+        if not existing_articles:
+            return "No previous articles exist yet."
+
+        article_entries = []
+        for index, post in enumerate(existing_articles, start=1):
+            article_entries.append(
+                f"{index}. Title: {post['title']}\n"
+                f"   Summary: {post['excerpt']}\n"
+                f"   Keywords: {post['keywords'] or 'Not specified'}"
+            )
+
+        return "\n\n".join(article_entries)
+
+    def build_prompt(self, existing_articles_context):
+        """Build the article-generation prompt."""
+        prompt = """
+You are an experienced technology writer and programming educator.
+
+Your task is to independently choose ONE useful, interesting, and
+practical blog topic for an international audience.
+
+WEBSITE CONTEXT:
+
+The website belongs to a developer interested in Python, Django,
+web development, React, Flutter, AI, databases, and software engineering.
+
+PREVIOUSLY COVERED ARTICLES:
+
+{{EXISTING_ARTICLES}}
+
+STRICT TOPIC UNIQUENESS RULES:
+
+You MUST carefully examine the previously covered articles before
+choosing a topic.
+
+- Never choose an exact duplicate.
+- Never choose a substantially similar article.
+- Do not simply rewrite an existing article with a different title.
+- Do not change the programming language or framework just to
+  make an existing topic appear different.
+- Avoid covering the same central problem or search intent again.
+- Avoid repeating the same tutorial with slightly different examples.
+- Do not generate an article that provides essentially the same
+  learning outcome as an existing article.
+- If a topic is too similar to an existing article, reject that
+  idea internally and choose another topic.
+- Prefer unexplored areas of programming and software engineering.
+- Choose a genuinely different topic that provides new value.
+
+IMPORTANT:
+
+Topic uniqueness is more important than choosing an easy topic.
+Do not force a topic merely because it is popular.
+
+TOPIC REQUIREMENTS:
+
+- Choose a topic that people genuinely search for.
+- Prefer practical tutorials, technical explanations, and useful guides.
+- Avoid generic motivational articles and shallow listicles.
+- Avoid repeating common beginner topics without a fresh angle.
+- Choose a topic suitable for an English-language developer blog.
+- Do not invent recent news, statistics, benchmarks, or sources.
+- Do not claim that code has been tested unless it actually has.
+
+ARTICLE REQUIREMENTS:
+
+- Write a detailed, genuinely useful article of approximately
+  1,200–1,600 words.
+- Use clear, natural English.
+- Organize the article with descriptive Markdown headings.
+- Include practical examples and code snippets when relevant.
+- Explain code rather than simply displaying it.
+- Include an introduction and a meaningful conclusion.
+- Avoid keyword stuffing and repetitive paragraphs.
+- Do not use HTML.
+- Do not include image links or fabricated citations.
+
+SEO REQUIREMENTS:
+
+- Create a clear, natural article title.
+- Write an engaging excerpt under 500 characters.
+- Write an SEO title.
+- Write a meta description under 160 characters.
+- Provide 5–10 relevant keywords.
+
+Return ONLY valid JSON with exactly these keys:
+
+{
+    "title": "Article title",
+    "excerpt": "Short article summary",
+    "seo_title": "SEO title",
+    "meta_description": "SEO description",
+    "keywords": "keyword one, keyword two",
+    "content": "Complete Markdown article"
+}
+"""
+        return prompt.replace("{{EXISTING_ARTICLES}}", existing_articles_context)
 
     def handle(self, *args, **options):
         api_key = os.environ.get("GEMINI_API_KEY")
@@ -145,59 +253,17 @@ class Command(BaseCommand):
         self.stdout.write("Connecting to Gemini...")
         client = genai.Client(api_key=api_key)
 
-        prompt = """
-You are an experienced technology writer and programming educator.
+        # Collect existing articles before generating a new topic.
+        self.stdout.write("Checking existing articles to avoid repeated topics...")
+        existing_articles_context = self.get_existing_articles_context()
+        self.stdout.write("Existing article context prepared.")
 
-Your task is to independently choose ONE useful, interesting, and
-practical blog topic for an international audience.
-
-WEBSITE CONTEXT:
-The website belongs to a developer interested in Python, Django,
-web development, React, Flutter, AI, databases, and software engineering.
-
-TOPIC REQUIREMENTS:
-- Choose a topic that people genuinely search for.
-- Prefer practical tutorials, technical explanations, and useful guides.
-- Avoid generic motivational articles and shallow listicles.
-- Avoid repeating common beginner topics without a fresh angle.
-- Choose a topic suitable for an English-language developer blog.
-- Do not invent recent news, statistics, benchmarks, or sources.
-- Do not claim that code has been tested unless it actually has.
-
-ARTICLE REQUIREMENTS:
-- Write a detailed, genuinely useful article of approximately
-  1,200–1,600 words.
-- Use clear, natural English.
-- Organize the article with descriptive Markdown headings.
-- Include practical examples and code snippets when relevant.
-- Explain code rather than simply displaying it.
-- Include an introduction and a meaningful conclusion.
-- Avoid keyword stuffing and repetitive paragraphs.
-- Do not use HTML.
-- Do not include image links or fabricated citations.
-
-SEO REQUIREMENTS:
-- Create a clear, natural article title.
-- Write an engaging excerpt under 500 characters.
-- Write an SEO title.
-- Write a meta description under 160 characters.
-- Provide 5–10 relevant keywords.
-
-Return ONLY valid JSON with exactly these keys:
-{
-    "title": "Article title",
-    "excerpt": "Short article summary",
-    "seo_title": "SEO title",
-    "meta_description": "SEO description",
-    "keywords": "keyword one, keyword two",
-    "content": "Complete Markdown article"
-}
-"""
-
-        self.stdout.write("Asking Gemini to prepare an article...")
+        prompt = self.build_prompt(existing_articles_context)
+        self.stdout.write("Asking Gemini to prepare a unique article...")
 
         # Generate the article, retrying temporary API failures.
         response = self.generate_article(client, prompt)
+
         if not response.text:
             raise CommandError("Gemini returned an empty response.")
 
@@ -237,6 +303,14 @@ Return ONLY valid JSON with exactly these keys:
                 "Generated article is unexpectedly short. No draft was saved."
             )
 
+        # Check whether an article with this exact title already exists.
+        duplicate_title = BlogPost.objects.filter(title__iexact=title).exists()
+        if duplicate_title:
+            raise CommandError(
+                "An article with this title already exists. "
+                "No draft was saved. Run the generator again later."
+            )
+
         base_slug = slugify(title)[:290].strip("-")
         if not base_slug:
             raise CommandError("Could not create a valid slug from the title.")
@@ -263,9 +337,7 @@ Return ONLY valid JSON with exactly these keys:
             )
 
         self.stdout.write(
-            self.style.SUCCESS(
-                f"Successfully created article draft: {post.title}"
-            )
+            self.style.SUCCESS(f"Successfully created article draft: {post.title}")
         )
         self.stdout.write(f"Slug: {post.slug}")
         self.stdout.write("Status: Pending Review")
