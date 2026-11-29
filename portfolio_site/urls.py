@@ -4,11 +4,12 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib.sitemaps.views import sitemap
 from django.views.generic.base import RedirectView
-from portfolio.sitemaps import StaticViewSitemap, BlogSitemap
+from portfolio.sitemaps import StaticViewSitemap, BlogSitemap, AppSitemap
 
 sitemaps = {
     'static': StaticViewSitemap,
     'blog': BlogSitemap,
+    "apps": AppSitemap,
 }
 
 urlpatterns = [
