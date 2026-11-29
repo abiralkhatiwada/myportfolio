@@ -1,6 +1,6 @@
 from django.shortcuts import render, get_object_or_404
 from .models import Profile, Skill, Project, BlogPost, FlutterApp
-
+from django.http import HttpResponse
 
 from collections import defaultdict
 
@@ -99,3 +99,11 @@ def contact_submit(request):
             
     return redirect("portfolio:home")
 
+def robots_txt(request):
+    content = """User-agent: *
+Allow: /
+Disallow: /admin/
+
+Sitemap: https://abiralkhatiwada.com.np/sitemap.xml
+"""
+    return HttpResponse(content, content_type="text/plain")
