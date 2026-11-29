@@ -107,3 +107,6 @@ Disallow: /admin/
 Sitemap: https://abiralkhatiwada.com.np/sitemap.xml
 """
     return HttpResponse(content, content_type="text/plain")
+
+def privacy_policy(request):
+    return render(request, "pages/privacy_policy.html")
