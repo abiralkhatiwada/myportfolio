@@ -259,3 +259,62 @@ class FlutterApp(models.Model):
 
     def get_absolute_url(self):
         return reverse("portfolio:app_detail", kwargs={"slug": self.slug})
+
+class ContactMessage(models.Model):
+    name = models.CharField(max_length=100)
+    email = models.EmailField(max_length=254)
+    message = models.TextField()
+
+    # Used for rate limiting
+    ip_address = models.GenericIPAddressField(
+        null=True,
+        blank=True
+    )
+
+    # Store only the hashed verification token, never the original token
+    token_hash = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    verified_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+
+    notification_sent_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+    notification_status = models.CharField(
+        max_length=10,
+        choices=[
+            ("pending", "Pending"),
+            ("sending", "Sending"),
+            ("sent", "Sent"),
+            ("failed", "Failed"),
+        ],
+        default="pending",
+    )
+
+    notification_attempted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    confirmation_sent_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Contact Message"
+        verbose_name_plural = "Contact Messages"
+
+    def __str__(self):
+        return f"{self.name} - {self.email}"
