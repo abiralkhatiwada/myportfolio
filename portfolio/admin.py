@@ -1,7 +1,15 @@
 from django.contrib import admin
 from django.utils import timezone
 
-from .models import BlogPost, FlutterApp, Profile, Project, Skill, SocialLink
+from .models import (
+    BlogPost,
+    ContactMessage,
+    FlutterApp,
+    Profile,
+    Project,
+    Skill,
+    SocialLink,
+)
 
 
 class SocialLinkInline(admin.TabularInline):
@@ -167,3 +175,42 @@ class FlutterAppAdmin(admin.ModelAdmin):
     prepopulated_fields = {"slug": ("title",)}
     list_editable = ("is_published", "order")
     ordering = ("order", "-created_at")
+
+
+@admin.register(ContactMessage)
+class ContactMessageAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "email",
+        "created_at",
+        "verified_at",
+        "notification_sent_at",
+        "confirmation_sent_at",
+    )
+    list_filter = (
+        "created_at",
+        "verified_at",
+        "notification_sent_at",
+        "confirmation_sent_at",
+    )
+    search_fields = (
+        "name",
+        "email",
+        "message",
+    )
+    readonly_fields = (
+        "name",
+        "email",
+        "message",
+        "ip_address",
+        "created_at",
+        "expires_at",
+        "verified_at",
+        "notification_sent_at",
+        "confirmation_sent_at",
+    )
+    exclude = ("token_hash",)
+    ordering = ("-created_at",)
+
+    def has_add_permission(self, request):
+        return False

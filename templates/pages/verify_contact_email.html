@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="contact">
+    <div class="contact-terminal">
+        <div class="terminal-header">
+            <div class="dots">
+                <span class="dot"></span>
+                <span class="dot"></span>
+                <span class="dot"></span>
+            </div>
+            <div class="terminal-title">EMAIL VERIFICATION</div>
+        </div>
+
+        <div class="terminal-body">
+            <h2>Confirm Your Email Address</h2>
+
+            <p>Hello {{ contact.name }},</p>
+
+            <p>
+                Please confirm that you submitted this contact message. Your message
+                will only be delivered after you confirm your email address.
+            </p>
+
+            <form method="POST">
+                {% csrf_token %}
+                <input type="hidden" name="token" value="{{ token }}">
+
+                <button type="submit" class="terminal-btn">CONFIRM EMAIL</button>
+            </form>
+        </div>
+    </div>
+</section>
+{% endblock %}
